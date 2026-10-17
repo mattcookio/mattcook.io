@@ -13,5 +13,11 @@
 		"strict": true,
 		"moduleResolution": "Bundler"
 	},
-	"include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts", "vite-plugin-generate-resume.ts"]
+	"include": [
+		"src/**/*.ts",
+		"src/**/*.svelte",
+		"vite.config.ts",
+		".svelte-kit/ambient.d.ts",
+		".svelte-kit/non-ambient.d.ts"
+	]
 }

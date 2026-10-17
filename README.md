@@ -57,3 +57,7 @@ Your writing here.
 The filename becomes the URL: `first-note.md` → `/notes/first-note/`. Posts appear newest first. Set `published: false` to keep a draft out of the index and public routes. Published posts are prerendered during the static build. Two clearly labeled sample posts are included for local layout review. Replace or remove them before publishing the blog.
 
 The `feat/notes` branch contains the unpublished blog work. Pushing `main` deploys automatically; do not merge this branch until the blog is approved for deployment.
+
+## Headless Ghost
+
+The local Notes branch now supports Ghost as its content source. See [infra/ghost/README.md](infra/ghost/README.md) for the private exe.dev instance, protected credential locations, local SSH tunnel, Resend setup, and backups. With Ghost configured, Markdown samples are ignored; otherwise the file-based source remains available. The public blog and automatic rebuild trigger remain undeployed.

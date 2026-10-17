@@ -1,6 +1,6 @@
-import { notes } from '$lib/notes';
+import { publishedNotes } from '$lib/server/note-content';
 export const prerender = true;
 export const trailingSlash = 'always';
-export function load() {
-	return { notes };
+export async function load() {
+	return { notes: await publishedNotes() };
 }

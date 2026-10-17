@@ -25,3 +25,5 @@ static/me.png is the original portrait reference. src/lib/portrait-pixels.ts con
 ## Unpublished additions
 
 User requested a blog in this repository without deployment. Notes supports Markdown posts and draft exclusion. It lives on feat/notes alongside the requested pixel-face favicon. The homepage on main is deployed separately.
+
+Ghost is provisioned privately on mattcook-ghost.exe.xyz. Resend SMTP is configured. Local Notes can fetch published Ghost posts at build time, with file-based samples as the unconfigured fallback. Do not deploy the Notes branch or enable automatic public blog publishing without user approval.
