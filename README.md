@@ -38,3 +38,22 @@ This will generate the static files in the `build/` directory using `@sveltejs/a
 This site is automatically deployed to GitHub Pages on every push to the `main` branch via the GitHub Actions workflow defined in `.github/workflows/deploy.yml`.
 
 The live site is available at: [https://mattcookio.github.io/mattcook.io/](https://mattcookio.github.io/mattcook.io/)
+
+## Notes (local development)
+
+The blog lives at `/notes/`. Add posts as Markdown files in `src/content/notes/`:
+
+```markdown
+---
+title: 'Your title'
+date: '2026-10-17'
+description: 'Optional short description.'
+published: true
+---
+
+Your writing here.
+```
+
+The filename becomes the URL: `first-note.md` → `/notes/first-note/`. Posts appear newest first. Set `published: false` to keep a draft out of the index and public routes. Published posts are prerendered during the static build. No posts are included yet.
+
+The `feat/notes` branch contains the unpublished blog work. Pushing `main` deploys automatically; do not merge this branch until the blog is approved for deployment.

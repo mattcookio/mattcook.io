@@ -21,3 +21,7 @@ Minimal, typography-heavy, dark, personal. Copy: “I care about people, thought
 ## Evidence on Hand
 
 static/me.png is the original portrait reference. src/lib/portrait-pixels.ts contains its fixed pixel-grid interpretation. scripts/pixel-portrait.py reproduces it.
+
+## Unpublished additions
+
+User requested a blog in this repository without deployment. Notes supports Markdown posts and draft exclusion. It lives on feat/notes alongside the requested pixel-face favicon. The homepage on main is deployed separately.

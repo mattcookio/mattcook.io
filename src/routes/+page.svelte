@@ -22,7 +22,7 @@
 		)
 			return;
 		const key = event.key.toLowerCase();
-		if (!['e', 'g', 'l'].includes(key)) return;
+		if (!['n', 'e', 'g', 'l'].includes(key)) return;
 		const link = document.querySelector<HTMLAnchorElement>(`a[data-shortcut="${key}"]`);
 		if (link) {
 			event.preventDefault();
@@ -48,7 +48,10 @@
 		I’m Matt, a software engineer and musician rooted in Kansas City. I care about people,
 		thoughtful software, good music, and keeping a sense of humor along the way.
 	</p>
-	<nav class="links" aria-label="Connect with Matt">
+	<nav class="links" aria-label="Notes and contact links">
+		<a href="/notes/" data-shortcut="n" aria-keyshortcuts="n" aria-label="Notes" title="Notes (N)"
+			>[N]otes</a
+		>
 		<a
 			href={`mailto:${emailRaw}`}
 			data-shortcut="e"
