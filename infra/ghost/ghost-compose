@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-cd /opt/mattcook-ghost
-exec docker compose --env-file .env --env-file resend.env -f compose.yml -f compose.resend.yml "$@"

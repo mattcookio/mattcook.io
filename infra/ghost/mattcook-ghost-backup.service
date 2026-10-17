@@ -1,8 +1,0 @@
-[Unit]
-Description=Back up Matt Cook Ghost database and content
-Requires=docker.service
-After=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/opt/mattcook-ghost/backup.sh
