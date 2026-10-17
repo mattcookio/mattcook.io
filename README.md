@@ -54,6 +54,6 @@ published: true
 Your writing here.
 ```
 
-The filename becomes the URL: `first-note.md` → `/notes/first-note/`. Posts appear newest first. Set `published: false` to keep a draft out of the index and public routes. Published posts are prerendered during the static build. No posts are included yet.
+The filename becomes the URL: `first-note.md` → `/notes/first-note/`. Posts appear newest first. Set `published: false` to keep a draft out of the index and public routes. Published posts are prerendered during the static build. Two clearly labeled sample posts are included for local layout review. Replace or remove them before publishing the blog.
 
 The `feat/notes` branch contains the unpublished blog work. Pushing `main` deploys automatically; do not merge this branch until the blog is approved for deployment.
