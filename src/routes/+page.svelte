@@ -1,6 +1,6 @@
 <script lang="ts">
-	import PixelPortrait from '$lib/components/PixelPortrait.svelte';
-	import { emailRaw } from '$lib/contact';
+	import PixelCharacter from '#lib/components/PixelCharacter.svelte';
+	import { emailRaw } from '#lib/contact.ts';
 
 	function handleShortcut(event: KeyboardEvent) {
 		if (
@@ -22,7 +22,7 @@
 		)
 			return;
 		const key = event.key.toLowerCase();
-		if (!['n', 'e', 'g', 'l'].includes(key)) return;
+		if (!['e', 'g', 'l'].includes(key)) return;
 		const link = document.querySelector<HTMLAnchorElement>(`a[data-shortcut="${key}"]`);
 		if (link) {
 			event.preventDefault();
@@ -42,16 +42,13 @@
 </svelte:head>
 
 <section class="smalltalk" aria-labelledby="intro-title">
-	<div class="face"><PixelPortrait /></div>
+	<div class="face"><PixelCharacter /></div>
 	<h1 id="intro-title">Hey. I’m Matt.</h1>
 	<p>
 		I’m Matt, a software engineer and musician rooted in Kansas City. I care about people,
 		thoughtful software, good music, and keeping a sense of humor along the way.
 	</p>
-	<nav class="links" aria-label="Notes and contact links">
-		<a href="/notes/" data-shortcut="n" aria-keyshortcuts="n" aria-label="Notes" title="Notes (N)"
-			>[N]otes</a
-		>
+	<nav class="links" aria-label="Contact links">
 		<a
 			href={`mailto:${emailRaw}`}
 			data-shortcut="e"

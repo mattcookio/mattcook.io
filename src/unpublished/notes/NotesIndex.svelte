@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { formatNoteDate } from '$lib/notes';
-	import type { PageData } from './$types';
-	let { data }: { data: PageData } = $props();
+	import { resolve } from '$app/paths';
+	import { formatNoteDate, type notes } from '#lib/notes.ts';
+	let { data }: { data: { notes: typeof notes } } = $props();
 </script>
 
 <svelte:head
@@ -11,15 +11,15 @@
 	/></svelte:head
 >
 <div class="writing">
-	<a class="back-link" href="/">← Matt Cook</a>
+	<a class="back-link" href={resolve('/')}>← Matt Cook</a>
 	<header class="writing-heading">
 		<h1>Notes</h1>
 		<p>Ranting, raving, and thinking out loud.</p>
 	</header>
 	{#if data.notes.length}
 		<ul class="note-list">
-			{#each data.notes as note}<li>
-					<a href={`/notes/${note.slug}/`}
+			{#each data.notes as note (note.slug)}<li>
+					<a href={`${resolve('/')}notes/${note.slug}/`}
 						><time datetime={note.date}>{formatNoteDate(note.date)}</time>
 						<div>
 							<h2>{note.title}</h2>

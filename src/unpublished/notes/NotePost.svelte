@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { noteModules, formatNoteDate } from '$lib/notes';
-	import type { PageData } from './$types';
-	let { data }: { data: PageData } = $props();
+	import { resolve } from '$app/paths';
+	import { noteModules, formatNoteDate, type NoteMetadata } from '#lib/notes.ts';
+	let { data }: { data: { note: NoteMetadata & { slug: string } } } = $props();
 	const Content = $derived(noteModules[`/src/content/notes/${data.note.slug}.md`].default);
 </script>
 
@@ -12,7 +12,7 @@
 	/></svelte:head
 >
 <article class="writing">
-	<a class="back-link" href="/notes/">← Notes</a>
+	<a class="back-link" href={`${resolve('/')}notes/`}>← Notes</a>
 	<header class="writing-heading">
 		<time datetime={data.note.date}>{formatNoteDate(data.note.date)}</time>
 		<h1>{data.note.title}</h1>
