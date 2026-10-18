@@ -42,6 +42,7 @@
 	let settling = false;
 	let velocity = 0;
 	let travelDirection = 1;
+	let speedFactor = 1;
 	let previousTime = 0;
 	let stopStarted = 0;
 	let stopFrom = 0;
@@ -71,7 +72,8 @@
 				return;
 			}
 		} else {
-			velocity += (speed * travelDirection - velocity) * (1 - Math.exp(-elapsed / 140));
+			velocity +=
+				(speed * speedFactor * travelDirection - velocity) * (1 - Math.exp(-elapsed / 140));
 			position += velocity * elapsed;
 		}
 		frame = requestAnimationFrame(tick);
@@ -94,13 +96,17 @@
 		frame = requestAnimationFrame(tick);
 	}
 
-	function stopCycle() {
+	function stopCycle(nearest = false) {
 		if (!rolling || settling) return;
 		settling = true;
 		stopFrom = position;
 		const sign = Math.abs(velocity) > 0.0001 ? Math.sign(velocity) : travelDirection;
 		const projected = position + sign * Math.max((Math.abs(velocity) * 450) / 3, 0.15);
-		stopTo = sign > 0 ? Math.ceil(projected) : Math.floor(projected);
+		stopTo = nearest
+			? Math.round(position + velocity * 90)
+			: sign > 0
+				? Math.ceil(projected)
+				: Math.floor(projected);
 		stopDuration = Math.min(
 			650,
 			Math.max(280, (3 * Math.abs(stopTo - stopFrom)) / Math.max(Math.abs(velocity), 0.001))
@@ -112,16 +118,22 @@
 		if (event.pointerType === 'touch') return;
 		hovering = true;
 		setPointerDirection(event);
-		startCycle();
+		if (speedFactor > 0) startCycle();
 	}
 
 	function setPointerDirection(event: PointerEvent) {
 		const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
-		travelDirection = event.clientX < bounds.left + bounds.width / 2 ? 1 : -1;
+		const offset = (event.clientX - (bounds.left + bounds.width / 2)) / (bounds.width * 0.4);
+		travelDirection = offset < 0 ? 1 : -1;
+		speedFactor = Math.min(1, Math.max(0, (Math.abs(offset) - 0.1) / 0.9)) ** 1.25;
 	}
 
 	function onPointerMove(event: PointerEvent) {
-		if (hovering && event.pointerType !== 'touch') setPointerDirection(event);
+		if (!hovering || event.pointerType === 'touch') return;
+		setPointerDirection(event);
+		if (reduceMotion?.matches) return;
+		if (speedFactor === 0) stopCycle(true);
+		else if (!rolling || settling) startCycle();
 	}
 
 	function onPointerLeave() {
@@ -131,7 +143,11 @@
 
 	function onFocus(event: FocusEvent) {
 		keyboardFocused = (event.currentTarget as HTMLElement).matches(':focus-visible');
-		if (keyboardFocused && !hovering) startCycle();
+		if (keyboardFocused && !hovering) {
+			speedFactor = 1;
+			travelDirection = 1;
+			startCycle();
+		}
 	}
 
 	function onBlur() {
@@ -141,6 +157,7 @@
 
 	function shuffle() {
 		if (rolling) return;
+		speedFactor = 1;
 		startCycle();
 		stopCycle();
 	}
