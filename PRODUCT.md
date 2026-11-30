@@ -16,7 +16,7 @@ SvelteKit with static output. Email, GitHub, LinkedIn links. A programmatic pixe
 
 ## Brand Commitments
 
-Minimal, typography-heavy, dark, personal. Copy: “I care about people, thoughtful software, good music, and keeping a sense of humor along the way.”
+Minimal, typography-heavy, dark, personal. Copy: “I care about people, thoughtful software, and good music.”
 
 ## Evidence on Hand
 

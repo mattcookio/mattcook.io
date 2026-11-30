@@ -37,7 +37,7 @@
 	<title>Matt Cook</title>
 	<meta
 		name="description"
-		content="Matt Cook, a software engineer and musician rooted in Kansas City. People, thoughtful software, good music, and a sense of humor."
+		content="Matt Cook, a software engineer and musician rooted in Kansas City. People, thoughtful software, and good music."
 	/>
 </svelte:head>
 
@@ -46,7 +46,7 @@
 	<h1 id="intro-title">Hey. I’m Matt.</h1>
 	<p>
 		I’m Matt, a software engineer and musician rooted in Kansas City. I care about people,
-		thoughtful software, good music, and keeping a sense of humor along the way.
+		thoughtful software, and good music.
 	</p>
 	<nav class="links" aria-label="Contact links">
 		<a
