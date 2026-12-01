@@ -1,5 +1,5 @@
 <script lang="ts">
-	import PixelCharacter from '#lib/components/PixelCharacter.svelte';
+	import WordSnake from '#lib/components/WordSnake.svelte';
 	import { emailRaw } from '#lib/contact.ts';
 
 	function handleShortcut(event: KeyboardEvent) {
@@ -41,13 +41,11 @@
 	/>
 </svelte:head>
 
-<section class="smalltalk" aria-labelledby="intro-title">
-	<div class="face"><PixelCharacter /></div>
-	<h1 id="intro-title">Hey. I’m Matt.</h1>
-	<p>
-		I’m Matt, a software engineer and musician rooted in Kansas City. I care about people,
-		thoughtful software, and good music.
-	</p>
+<section class="smalltalk" aria-label="Matt Cook">
+	<WordSnake
+		greeting="Hey. I’m Matt."
+		bio="I’m Matt, a software engineer and musician rooted in Kansas City. I care about people, thoughtful software, and good music."
+	/>
 	<nav class="links" aria-label="Contact links">
 		<a
 			href={`mailto:${emailRaw}`}

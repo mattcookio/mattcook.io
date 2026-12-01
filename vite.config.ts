@@ -3,9 +3,12 @@ import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { mdsvex } from 'mdsvex';
-import { defineConfig } from 'vite';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
+	test: {
+		exclude: [...configDefaults.exclude, 'e2e/**']
+	},
 	plugins: [
 		tailwindcss(),
 		sveltekit({
