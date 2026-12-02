@@ -22,6 +22,7 @@ async function eatApple(page: Page, word: string, collected: number) {
 	// There is no scripted route or dependency on where apples spawn.
 	for (let attempt = 0; attempt < 16; attempt++) {
 		if ((await segments.count()) > collected) return;
+		expect(await page.getByRole('status').innerText()).not.toMatch(/You hit/);
 		const target = await center(apple);
 		const current = await center(head);
 		const x = target.x - current.x;
@@ -42,14 +43,6 @@ test('the portrait glides from its real homepage position and eats all the words
 }) => {
 	test.slow();
 	await openGame(page);
-	// Keep spawn randomness repeatable while steering from rendered positions.
-	await page.evaluate(() => {
-		let seed = 125;
-		Math.random = () => {
-			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-			return seed / 2 ** 32;
-		};
-	});
 	const heading = page.getByRole('heading', { level: 1 });
 	const intro = page.locator('.intro p');
 	const portrait = page.getByRole('button', { name: 'Play word snake' });
@@ -58,6 +51,30 @@ test('the portrait glides from its real homepage position and eats all the words
 	const originalHead = await center(portrait);
 	const links = page.getByRole('navigation', { name: 'Contact links' });
 	const originalLinks = await links.boundingBox();
+
+	// Give the apples a wide loop around the viewport so the full run can
+	// exercise every word without needing to steer through the existing body.
+	const viewport = page.viewportSize()!;
+	const course = [
+		...[850, 960, 1070, 1180].map((x) => [x, originalHead.y]),
+		...[360, 490, 620].map((y) => [1180, y]),
+		...[1050, 920, 790, 660, 530, 400, 270, 140].map((x) => [x, 620]),
+		...[500, 380, 260, 140].map((y) => [140, y]),
+		...[275, 410, 545].map((x) => [x, 140])
+	];
+	await page.evaluate(
+		({ course, viewport }) => {
+			const random = Math.random;
+			const draws = course.flatMap(([x, y]) =>
+				Array.from({ length: 16 }, () => [
+					(x - 54) / (viewport.width - 108),
+					(y - 26) / (viewport.height - 52)
+				]).flat()
+			);
+			Math.random = () => draws.shift() ?? random();
+		},
+		{ course, viewport }
+	);
 
 	await page.keyboard.press('ArrowRight');
 	const game = page.getByRole('region', { name: 'Word snake' });
@@ -68,17 +85,23 @@ test('the portrait glides from its real homepage position and eats all the words
 	expect(await center(head)).toEqual(originalHead);
 	expect(await links.boundingBox()).toEqual(originalLinks);
 	await expect(game).toHaveCSS('background-image', 'none');
+	expect(await game.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+	expect((await head.boundingBox())?.width).toBeCloseTo(90);
 
 	await page.clock.runFor(64);
 	const moved = await center(head);
 	expect(moved.x).toBeGreaterThan(originalHead.x + 8);
 	expect(moved.x).toBeLessThan(originalHead.x + 14);
 	expect(moved.y).toBeCloseTo(originalHead.y, 1);
+	const shrinking = (await head.boundingBox())!.width;
+	expect(shrinking).toBeLessThan(90);
+	expect(shrinking).toBeGreaterThan(38);
 
 	for (const [index, word] of words.entries()) await eatApple(page, word, index);
 
 	await expect(game.locator('.segment')).toHaveText(words);
 	await expect(game.locator('.apple')).toHaveCount(0);
+	expect((await head.boundingBox())?.width).toBeCloseTo(37.8, 1);
 	await expect(page.getByRole('status')).toHaveText(`All ${words.length} words collected.`);
 	expect(await links.boundingBox()).toEqual(originalLinks);
 
@@ -87,28 +110,46 @@ test('the portrait glides from its real homepage position and eats all the words
 	await expect(portrait).toBeFocused();
 });
 
-test('pausing freezes the portrait and reversing through collected words keeps it moving', async ({
+test('pausing freezes the head, vertical words rotate, and running into one ends the round', async ({
 	page
 }) => {
 	await openGame(page);
-	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowDown');
 	const head = page.locator('.head');
 
 	await page.getByRole('button', { name: 'Pause' }).press('Enter');
-	const paused = await center(head);
+	const paused = await head.boundingBox();
 	await page.clock.runFor(1000);
-	expect(await center(head)).toEqual(paused);
+	expect(await head.boundingBox()).toEqual(paused);
 	await expect(page.getByRole('status')).toContainText('Paused. 0 /');
 
-	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowDown');
 	await page.clock.runFor(550);
-	await expect(page.locator('.segment')).toHaveText(['Hey.']);
-	const outward = await center(head);
-	await page.keyboard.press('ArrowLeft');
+	const word = page.locator('.segment').first();
+	await expect(word).toHaveText('Hey.');
+	const rotation = await word.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform));
+	expect(rotation.a).toBeCloseTo(0);
+	expect(rotation.b).toBeCloseTo(1);
+
+	await page.keyboard.press('ArrowUp');
 	await page.clock.runFor(650);
-	expect((await center(head)).x).toBeLessThan(outward.x - 70);
-	await expect(page.locator('.segment').first()).toHaveText('Hey.');
-	await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+	await expect(page.getByRole('status')).toContainText('You hit your own body.');
+	const crashed = await center(head);
+	await page.clock.runFor(500);
+	expect(await center(head)).toEqual(crashed);
+	await page.getByRole('button', { name: 'Play again' }).press('Enter');
+	await expect(page.getByRole('status')).toContainText('0 /');
+});
+
+test('the head can pass the intro and crashes at the viewport wall', async ({ page }) => {
+	await openGame(page);
+	const intro = (await page.locator('.intro').boundingBox())!;
+	await page.keyboard.press('ArrowRight');
+	await page.clock.runFor(3600);
+	await expect(page.getByRole('status')).toContainText('You hit the wall.');
+	const head = (await page.locator('.head').boundingBox())!;
+	expect(head.x).toBeGreaterThan(intro.x + intro.width);
+	expect(head.x + head.width).toBeCloseTo(page.viewportSize()!.width, 1);
 });
 
 test('touch controls steer in the homepage layout and restore it on exit', async ({ browser }) => {

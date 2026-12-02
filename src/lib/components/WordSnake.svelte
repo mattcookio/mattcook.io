@@ -13,28 +13,29 @@
 	type Point = { x: number; y: number };
 	type Sample = Point & { distance: number };
 	type Arrow = keyof typeof directions;
-	type Phase = 'intro' | 'playing' | 'paused' | 'won';
+	type Phase = 'intro' | 'playing' | 'paused' | 'won' | 'crashed';
+	type Segment = Point & { angle: number };
 
 	const startingSpeed = 190; // CSS pixels per second.
 	const speedPerWord = 5;
 	const biteRadius = 27;
 	const halfHead = { x: 45, y: 55.5 };
-	const wordOffsets = $derived.by(() => {
-		let distance = halfHead.y + 4;
-		return words.map((word) => {
-			const width = word.length * 8;
-			const center = distance + width / 2;
-			distance += width + 10;
-			return center;
-		});
-	});
+	const playingScale = 0.42;
+	const shrinkDuration = 0.28;
+	const appleMargin = { x: 54, y: 26 };
+	const wordHalfHeight = 8;
+	let wordWidths: number[] = [];
+	let wordOffsets: number[] = [];
 
 	let phase: Phase = $state('intro');
 	let head: Point = $state({ x: 0.5, y: 0.5 });
 	let apple: Point = $state({ x: 0.5, y: 0.5 });
-	let tail: Point[] = $state([]);
+	let tail: Segment[] = $state([]);
+	let headScale = $state(1);
+	let crashReason = $state('');
 	let collected = $state(0);
 	let playfield = $state<HTMLElement>();
+	let controls = $state<HTMLDivElement>();
 	let portrait = $state<HTMLButtonElement>();
 	let size: Point = $state({ x: 1, y: 1 });
 	let direction = directions.ArrowRight;
@@ -42,14 +43,15 @@
 	let reducedMotion = false;
 	let trail: Sample[] = [];
 	let distance = 0;
+	let shrinkTime = 0;
 
-	function bounds(axis: keyof Point) {
-		const min = Math.min(halfHead[axis] / size[axis], 0.5);
+	function bounds(axis: keyof Point, margin: number) {
+		const min = Math.min(margin / size[axis], 0.5);
 		return { min, max: 1 - min };
 	}
 
-	function limit(axis: keyof Point, value: number) {
-		const { min, max } = bounds(axis);
+	function limit(axis: keyof Point, value: number, margin: number) {
+		const { min, max } = bounds(axis, margin);
 		return Math.max(min, Math.min(max, value));
 	}
 
@@ -67,17 +69,27 @@
 	}
 
 	function findApple() {
-		const horizontal = bounds('x');
-		const vertical = bounds('y');
+		const horizontal = bounds('x', appleMargin.x);
+		const vertical = bounds('y', appleMargin.y);
 		let best = apple;
 		let bestClearance = -Infinity;
+		const toolbar = controls?.getBoundingClientRect();
 		for (let i = 0; i < 16; i++) {
 			const point = {
 				x: horizontal.min + Math.random() * (horizontal.max - horizontal.min),
 				y: vertical.min + Math.random() * (vertical.max - vertical.min)
 			};
 			// Prefer open space, with extra clearance from the portrait.
-			const clearance = Math.min(gap(point, head) - 45, ...tail.map((word) => gap(point, word)));
+			let clearance = Math.min(gap(point, head) - 45, ...tail.map((word) => gap(point, word)));
+			if (toolbar) {
+				const { x, y } = toPixels(point);
+				const overlapsToolbar =
+					x > toolbar.left - appleMargin.x &&
+					x < toolbar.right + appleMargin.x &&
+					y > toolbar.top - 10 &&
+					y < toolbar.bottom + 10;
+				if (overlapsToolbar) clearance -= size.x + size.y;
+			}
 			if (clearance > bestClearance) {
 				best = point;
 				bestClearance = clearance;
@@ -90,13 +102,12 @@
 		const axis = direction.x ? 'x' : 'y';
 		const sign = direction[axis];
 		const offset = (sign * 104) / size[axis];
-		const forward = limit(axis, head[axis] + offset);
+		const forward = limit(axis, head[axis] + offset, appleMargin[axis]);
 		if (Math.abs(forward - head[axis]) * size[axis] > biteRadius + 14) {
 			return { ...head, [axis]: forward };
 		}
 
-		// At a nearby edge, put the first apple in the path of the turn back.
-		return { ...head, [axis]: limit(axis, head[axis] - offset) };
+		return findApple();
 	}
 
 	async function start(arrow: Arrow = 'ArrowRight') {
@@ -115,6 +126,17 @@
 		direction = directions[arrow];
 		velocity = direction;
 		reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		headScale = reducedMotion ? playingScale : 1;
+		shrinkTime = 0;
+		const context = document.createElement('canvas').getContext('2d');
+		if (context) context.font = `14px ${getComputedStyle(playfield).fontFamily}`;
+		let offset = halfHead.y * playingScale + 14;
+		wordWidths = words.map((word) => context?.measureText(word).width ?? word.length * 8);
+		wordOffsets = wordWidths.map((width) => {
+			const center = offset + width / 2;
+			offset += width + 10;
+			return center;
+		});
 		apple = firstApple();
 		phase = 'playing';
 		await tick();
@@ -132,7 +154,7 @@
 			void start(arrow);
 			return;
 		}
-		if (phase === 'won') return;
+		if (phase === 'won' || phase === 'crashed') return;
 		direction = directions[arrow];
 		if (phase === 'paused') phase = 'playing';
 	}
@@ -142,16 +164,40 @@
 		tail = wordOffsets.slice(0, collected).map((offset) => {
 			const target = distance - offset;
 			while (index > 0 && trail[index - 1].distance > target) index--;
-			if (index === 0) return trail[0];
-
-			const before = trail[index - 1];
-			const after = trail[index];
-			const progress = (target - before.distance) / (after.distance - before.distance);
+			const before = trail[Math.max(0, index - 1)];
+			const after = trail[Math.max(1, index)] ?? before;
+			const progress =
+				index === 0 ? 0 : (target - before.distance) / (after.distance - before.distance);
+			const dx = (after.x - before.x) * size.x;
+			const dy = (after.y - before.y) * size.y;
+			// Align with the local tangent and keep the lettering right-side up.
+			const angle = Math.atan2(dy, dx);
+			const rotation = dx < 0 ? angle - Math.sign(angle || 1) * Math.PI : angle;
 			return {
 				x: before.x + (after.x - before.x) * progress,
-				y: before.y + (after.y - before.y) * progress
+				y: before.y + (after.y - before.y) * progress,
+				angle: rotation
 			};
 		});
+	}
+
+	function hitsBody() {
+		const headRadius = halfHead.x * headScale * 0.88;
+		return tail.some((segment, index) => {
+			const dx = (head.x - segment.x) * size.x;
+			const dy = (head.y - segment.y) * size.y;
+			const cos = Math.cos(segment.angle);
+			const sin = Math.sin(segment.angle);
+			// Measure from the head to the closest point of the rotated word.
+			const outsideWidth = Math.max(0, Math.abs(dx * cos + dy * sin) - wordWidths[index] / 2);
+			const outsideHeight = Math.max(0, Math.abs(-dx * sin + dy * cos) - wordHalfHeight);
+			return Math.hypot(outsideWidth, outsideHeight) <= headRadius;
+		});
+	}
+
+	function crash(reason: string) {
+		crashReason = reason;
+		phase = 'crashed';
 	}
 
 	function move(seconds: number) {
@@ -162,16 +208,17 @@
 			x: velocity.x + (direction.x - velocity.x) * blend,
 			y: velocity.y + (direction.y - velocity.y) * blend
 		};
+		if (headScale > playingScale) {
+			shrinkTime += seconds;
+			const remaining = Math.max(0, 1 - shrinkTime / shrinkDuration);
+			headScale = playingScale + (1 - playingScale) * remaining ** 3;
+		}
 		const next = { ...head };
+		let hitsWall = false;
 		for (const axis of ['x', 'y'] as const) {
 			const target = head[axis] + (velocity[axis] * travel) / size[axis];
-			next[axis] = limit(axis, target);
-			if (next[axis] !== target) {
-				if (direction[axis] === Math.sign(velocity[axis])) {
-					direction = { ...direction, [axis]: -direction[axis] };
-				}
-				velocity[axis] = direction[axis];
-			}
+			next[axis] = limit(axis, target, halfHead[axis] * headScale);
+			hitsWall ||= next[axis] !== target;
 		}
 		const moved = gap(next, head);
 		if (moved) {
@@ -182,12 +229,17 @@
 			while (trail.length > 2 && trail[1].distance <= oldest) trail.shift();
 		}
 
-		if (gap(head, apple) <= biteRadius) {
+		followTrail();
+		if (hitsWall) {
+			crash('You hit the wall.');
+		} else if (hitsBody()) {
+			crash('You hit your own body.');
+		} else if (gap(head, apple) <= biteRadius) {
 			collected++;
+			followTrail();
 			if (collected === words.length) phase = 'won';
 			else apple = findApple();
 		}
-		followTrail();
 	}
 
 	function pause() {
@@ -208,7 +260,7 @@
 		)
 			return;
 
-		if (Object.hasOwn(directions, event.key) && phase !== 'won') {
+		if (Object.hasOwn(directions, event.key) && phase !== 'won' && phase !== 'crashed') {
 			event.preventDefault();
 			steer(event.key as Arrow);
 		} else if (event.key === 'Escape' && phase !== 'intro') {
@@ -223,7 +275,14 @@
 		const observer = new ResizeObserver(([entry]) => {
 			size = { x: entry.contentRect.width, y: entry.contentRect.height };
 			if (phase !== 'intro') {
-				apple = { x: limit('x', apple.x), y: limit('y', apple.y) };
+				apple = {
+					x: limit('x', apple.x, appleMargin.x),
+					y: limit('y', apple.y, appleMargin.y)
+				};
+				head = {
+					x: limit('x', head.x, halfHead.x * headScale),
+					y: limit('y', head.y, halfHead.y * headScale)
+				};
 			}
 		});
 		observer.observe(element);
@@ -274,9 +333,21 @@
 		inert={phase === 'intro'}
 	>
 		{#if phase !== 'intro'}
-			<div class="head" style:translate={place(head)} aria-hidden="true"><PixelPortrait /></div>
+			<div
+				class="head"
+				style:translate={place(head)}
+				style:transform={`translate(-50%, -50%) scale(${headScale})`}
+				aria-hidden="true"
+			>
+				<PixelPortrait />
+			</div>
 			{#each tail as point, index (index)}
-				<span class="segment" style:translate={place(point)} aria-hidden="true">
+				<span
+					class="segment"
+					style:translate={place(point)}
+					style:transform={`translate(-50%, -50%) rotate(${point.angle}rad)`}
+					aria-hidden="true"
+				>
 					{words[index]}
 				</span>
 			{/each}
@@ -291,11 +362,13 @@
 </div>
 
 {#if phase !== 'intro'}
-	<div class="game-controls">
+	<div class="game-controls" bind:this={controls}>
 		<div class="game-bar">
 			<p id="snake-status" role="status">
 				{#if phase === 'won'}
 					All {words.length} words collected.
+				{:else if phase === 'crashed'}
+					{crashReason} {collected} / {words.length} words.
 				{:else}
 					{phase === 'paused' ? 'Paused. ' : ''}{collected} / {words.length} words<span
 						class="sr-only">. Next word: {words[collected]}</span
@@ -315,7 +388,7 @@
 			<button type="button" onclick={exit} aria-keyshortcuts="Escape">Back to intro</button>
 		</div>
 
-		{#if phase !== 'won'}
+		{#if phase === 'playing' || phase === 'paused'}
 			<div class="touch-controls" role="group" aria-label="Steer">
 				<button type="button" aria-label="Left" onclick={() => steer('ArrowLeft')}>←</button>
 				<button type="button" aria-label="Up" onclick={() => steer('ArrowUp')}>↑</button>
@@ -349,8 +422,10 @@
 	}
 
 	.playfield {
-		position: absolute;
-		inset: max(-9svh, -90px) 0 0;
+		position: fixed;
+		inset: 0;
+		z-index: 1;
+		overflow: clip;
 		pointer-events: none;
 		user-select: none;
 	}
@@ -429,18 +504,26 @@
 	}
 
 	.game-controls {
-		position: absolute;
-		top: 100%;
+		position: fixed;
+		z-index: 2;
 		inset-inline: 0;
-		margin-top: 6px;
+		bottom: max(12px, env(safe-area-inset-bottom));
+		width: max-content;
+		max-width: calc(100% - 24px);
+		margin-inline: auto;
+		pointer-events: none;
 	}
 
 	.game-bar {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 16px;
+		column-gap: 16px;
+		flex-wrap: wrap;
 		font-size: 12px;
+		text-shadow:
+			0 1px 4px #101010,
+			0 1px 4px #101010;
 	}
 
 	.game-bar p {
@@ -450,6 +533,7 @@
 
 	.game-bar button {
 		min-height: 32px;
+		pointer-events: auto;
 	}
 
 	.game-bar button:hover {
@@ -473,6 +557,8 @@
 			width: 44px;
 			height: 44px;
 			border: 1px solid #403a34;
+			background: #101010;
+			pointer-events: auto;
 			touch-action: manipulation;
 		}
 	}
