@@ -15,8 +15,9 @@
 	type Arrow = keyof typeof directions;
 	type Phase = 'intro' | 'playing' | 'paused' | 'won';
 
-	const speed = 145; // CSS pixels per second.
-	const biteRadius = 33;
+	const startingSpeed = 190; // CSS pixels per second.
+	const speedPerWord = 5;
+	const biteRadius = 27;
 	const halfHead = { x: 45, y: 55.5 };
 	const wordOffsets = $derived.by(() => {
 		let distance = halfHead.y + 4;
@@ -155,7 +156,8 @@
 
 	function move(seconds: number) {
 		const blend = reducedMotion ? 1 : 1 - Math.exp(-seconds / 0.055);
-		const travel = seconds * (reducedMotion ? 100 : speed);
+		const speed = startingSpeed + collected * speedPerWord;
+		const travel = seconds * speed * (reducedMotion ? 0.7 : 1);
 		velocity = {
 			x: velocity.x + (direction.x - velocity.x) * blend,
 			y: velocity.y + (direction.y - velocity.y) * blend

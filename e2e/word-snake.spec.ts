@@ -31,7 +31,8 @@ async function eatApple(page: Page, word: string, collected: number) {
 		await page.keyboard.press(
 			horizontal ? (x < 0 ? 'ArrowLeft' : 'ArrowRight') : y < 0 ? 'ArrowUp' : 'ArrowDown'
 		);
-		await page.clock.runFor(Math.min(650, Math.max(80, Math.abs(delta) * 6)));
+		const pace = 190 + collected * 5;
+		await page.clock.runFor(Math.min(550, Math.max(45, ((Math.abs(delta) - 8) / pace) * 1000)));
 	}
 	await expect(segments).toHaveCount(collected + 1);
 }
@@ -68,10 +69,10 @@ test('the portrait glides from its real homepage position and eats all the words
 	expect(await links.boundingBox()).toEqual(originalLinks);
 	await expect(game).toHaveCSS('background-image', 'none');
 
-	await page.clock.runFor(48);
+	await page.clock.runFor(64);
 	const moved = await center(head);
-	expect(moved.x).toBeGreaterThan(originalHead.x);
-	expect(moved.x).toBeLessThan(originalHead.x + 8);
+	expect(moved.x).toBeGreaterThan(originalHead.x + 8);
+	expect(moved.x).toBeLessThan(originalHead.x + 14);
 	expect(moved.y).toBeCloseTo(originalHead.y, 1);
 
 	for (const [index, word] of words.entries()) await eatApple(page, word, index);
