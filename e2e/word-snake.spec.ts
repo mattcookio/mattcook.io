@@ -1,131 +1,133 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
-type Cell = [x: number, y: number];
-
-async function openGame(page: Page, route: Cell[]) {
-	// The second cell is the first apple. Choose later apples from the same
-	// free-cell list as the game, so real keyboard play follows a known route.
-	const rolls = route.slice(2).map(([x, y], index) => {
-		const occupied = new Set(route.slice(0, index + 2).map(([x, y]) => y * 10 + x));
-		const free = Array.from({ length: 80 }, (_, cell) => cell).filter(
-			(cell) => !occupied.has(cell)
-		);
-		return (free.indexOf(y * 10 + x) + 0.5) / free.length;
-	});
-
+async function openGame(page: Page) {
 	await page.goto('/', { waitUntil: 'networkidle' });
-	await page.evaluate((rolls) => {
-		const random = Math.random;
-		Math.random = () => rolls.shift() ?? random();
-	}, rolls);
 	await page.clock.install();
 	await page.clock.pauseAt(new Date(Date.now() + 1000));
 }
 
-test('the arrow keys turn the intro into a snake that can eat every word in order', async ({
+async function center(locator: Locator) {
+	const rect = await locator.boundingBox();
+	if (!rect) throw new Error('Expected a visible game piece');
+	return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+async function eatApple(page: Page, word: string, collected: number) {
+	const apple = page.locator('.apple');
+	const head = page.locator('.head');
+	const segments = page.locator('.segment');
+	await expect(apple).toHaveText(word);
+
+	// Steer toward the rendered apple with real key events and animation frames.
+	// There is no scripted route or dependency on where apples spawn.
+	for (let attempt = 0; attempt < 16; attempt++) {
+		if ((await segments.count()) > collected) return;
+		const target = await center(apple);
+		const current = await center(head);
+		const x = target.x - current.x;
+		const y = target.y - current.y;
+		const horizontal = Math.abs(x) >= Math.abs(y);
+		const delta = horizontal ? x : y;
+		await page.keyboard.press(
+			horizontal ? (x < 0 ? 'ArrowLeft' : 'ArrowRight') : y < 0 ? 'ArrowUp' : 'ArrowDown'
+		);
+		await page.clock.runFor(Math.min(650, Math.max(80, Math.abs(delta) * 6)));
+	}
+	await expect(segments).toHaveCount(collected + 1);
+}
+
+test('the portrait glides from its real homepage position and eats all the words in order', async ({
 	page
 }) => {
-	const route: Cell[] = [
-		[5, 4],
-		[6, 4],
-		[7, 4],
-		[8, 4],
-		[9, 4],
-		[9, 5],
-		[9, 6],
-		[9, 7],
-		...Array.from({ length: 9 }, (_, i): Cell => [8 - i, 7]),
-		...Array.from({ length: 7 }, (_, i): Cell => [0, 6 - i]),
-		...Array.from({ length: 9 }, (_, i): Cell => [i + 1, 0])
-	];
-	await openGame(page, route);
-
-	const intro = page.locator('.smalltalk > p');
+	test.slow();
+	await openGame(page);
+	// Keep spawn randomness repeatable while steering from rendered positions.
+	await page.evaluate(() => {
+		let seed = 125;
+		Math.random = () => {
+			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+			return seed / 2 ** 32;
+		};
+	});
 	const heading = page.getByRole('heading', { level: 1 });
+	const intro = page.locator('.intro p');
+	const portrait = page.getByRole('button', { name: 'Play word snake' });
 	const copy = `${await heading.innerText()} ${await intro.innerText()}`;
 	const words = copy.split(/\s+/);
+	const originalHead = await center(portrait);
+	const links = page.getByRole('navigation', { name: 'Contact links' });
+	const originalLinks = await links.boundingBox();
 
 	await page.keyboard.press('ArrowRight');
 	const game = page.getByRole('region', { name: 'Word snake' });
+	const head = game.locator('.head');
 	await expect(game).toBeFocused();
-	await expect(heading).toHaveCount(0);
-	await expect(intro).toHaveCount(0);
-	await expect(game.locator('.head svg')).toHaveCount(1);
-	await expect(page.getByRole('link', { name: 'GitHub' })).toBeVisible();
+	await expect(page.locator('.intro h1')).toBeHidden();
+	await expect(intro).toBeHidden();
+	expect(await center(head)).toEqual(originalHead);
+	expect(await links.boundingBox()).toEqual(originalLinks);
+	await expect(game).toHaveCSS('background-image', 'none');
 
-	await page.clock.runFor(250);
-	let previousDirection = 'ArrowRight';
-	for (const [index, word] of words.entries()) {
-		const [x, y] = route[index + 1];
-		const [previousX, previousY] = route[index];
-		const direction =
-			x > previousX
-				? 'ArrowRight'
-				: x < previousX
-					? 'ArrowLeft'
-					: y > previousY
-						? 'ArrowDown'
-						: 'ArrowUp';
-		await expect(game.locator('.apple')).toHaveText(word);
-		if (direction !== previousDirection) await page.keyboard.press(direction);
-		await page.clock.runFor(250);
-		previousDirection = direction;
-	}
+	await page.clock.runFor(48);
+	const moved = await center(head);
+	expect(moved.x).toBeGreaterThan(originalHead.x);
+	expect(moved.x).toBeLessThan(originalHead.x + 8);
+	expect(moved.y).toBeCloseTo(originalHead.y, 1);
+
+	for (const [index, word] of words.entries()) await eatApple(page, word, index);
 
 	await expect(game.locator('.segment')).toHaveText(words);
 	await expect(game.locator('.apple')).toHaveCount(0);
-	await expect(game.getByRole('status')).toHaveText(`All ${words.length} words collected.`);
-	await expect(game.getByText(copy, { exact: true })).toBeVisible();
+	await expect(page.getByRole('status')).toHaveText(`All ${words.length} words collected.`);
+	expect(await links.boundingBox()).toEqual(originalLinks);
 
 	await page.keyboard.press('Escape');
 	await expect(heading).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Play word snake' })).toBeFocused();
+	await expect(portrait).toBeFocused();
 });
 
-test('the game can pause, collide with its tail, and restart from the first word', async ({
+test('pausing freezes the portrait and reversing through collected words keeps it moving', async ({
 	page
 }) => {
-	await openGame(page, [
-		[5, 4],
-		[6, 4],
-		[7, 4],
-		[7, 5],
-		[6, 5],
-		[5, 5]
-	]);
+	await openGame(page);
 	await page.keyboard.press('ArrowRight');
-	const game = page.getByRole('region', { name: 'Word snake' });
-	await game.getByRole('button', { name: 'Pause' }).press('Enter');
-	await page.clock.runFor(1000);
-	await expect(game.getByRole('status')).toContainText('Paused. 0 /');
-	await page.keyboard.press('ArrowRight');
-	await page.clock.runFor(750);
-	await page.keyboard.press('ArrowDown');
-	await page.clock.runFor(250);
-	await page.keyboard.press('ArrowLeft');
-	await page.clock.runFor(250);
-	await page.keyboard.press('ArrowUp');
-	await page.clock.runFor(250);
-	await expect(game.getByRole('status')).toContainText('You hit your tail. 4 /');
+	const head = page.locator('.head');
 
-	await game.getByRole('button', { name: 'Play again' }).press('Enter');
-	await expect(game.locator('.segment')).toHaveCount(0);
-	await expect(game.locator('.apple')).toHaveText('Hey.');
+	await page.getByRole('button', { name: 'Pause' }).press('Enter');
+	const paused = await center(head);
+	await page.clock.runFor(1000);
+	expect(await center(head)).toEqual(paused);
+	await expect(page.getByRole('status')).toContainText('Paused. 0 /');
+
+	await page.keyboard.press('ArrowRight');
+	await page.clock.runFor(550);
+	await expect(page.locator('.segment')).toHaveText(['Hey.']);
+	const outward = await center(head);
+	await page.keyboard.press('ArrowLeft');
+	await page.clock.runFor(650);
+	expect((await center(head)).x).toBeLessThan(outward.x - 70);
+	await expect(page.locator('.segment').first()).toHaveText('Hey.');
+	await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
 });
 
-test('the portrait and direction buttons work on a touch screen', async ({ browser }) => {
+test('touch controls steer in the homepage layout and restore it on exit', async ({ browser }) => {
 	const page = await browser.newPage({
 		viewport: { width: 360, height: 700 },
 		hasTouch: true,
 		isMobile: true
 	});
 	try {
-		await openGame(page, []);
+		await openGame(page);
+		const links = page.getByRole('navigation', { name: 'Contact links' });
+		const originalLinks = await links.boundingBox();
 		await page.getByRole('button', { name: 'Play word snake' }).tap({ force: true });
+		const head = page.locator('.head');
+		const start = await center(head);
 		await page.getByRole('button', { name: 'Up', exact: true }).tap({ force: true });
-		await page.clock.runFor(250);
-		await expect(page.locator('.head')).toHaveCSS('grid-row-start', '4');
-		await page.getByRole('button', { name: 'Exit', exact: true }).tap({ force: true });
+		await page.clock.runFor(200);
+		expect((await center(head)).y).toBeLessThan(start.y - 15);
+		expect(await links.boundingBox()).toEqual(originalLinks);
+		await page.getByRole('button', { name: 'Back to intro' }).tap({ force: true });
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hey. I’m Matt.');
 	} finally {
 		await page.close();
