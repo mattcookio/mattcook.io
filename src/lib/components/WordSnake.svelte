@@ -18,7 +18,9 @@
 
 	const startingSpeed = 190; // CSS pixels per second.
 	const speedPerWord = 5;
-	const biteRadius = 27;
+	const biteRadius = 17;
+	const biteDuration = 0.12;
+	const mouthAnchor = { x: 0.42, y: 0.8 };
 	const halfHead = { x: 45, y: 55.5 };
 	const playingScale = 0.42;
 	const shrinkDuration = 0.28;
@@ -33,6 +35,9 @@
 	let tail: Segment[] = $state([]);
 	let headScale = $state(1);
 	let crashReason = $state('');
+	let impact = $state<{ point: Point; wordIndex: number }>();
+	const sparkAngles = [-162, -119, -74, -25, 19, 66, 112, 158];
+	let bite = $state<{ start: Point; progress: number }>();
 	let collected = $state(0);
 	let playfield = $state<HTMLElement>();
 	let controls = $state<HTMLDivElement>();
@@ -44,6 +49,18 @@
 	let trail: Sample[] = [];
 	let distance = 0;
 	let shrinkTime = 0;
+	const mouth = $derived(mouthAtScale(headScale));
+	const mouthOpen = $derived.by(
+		() =>
+			(phase === 'playing' || phase === 'paused') && (bite !== undefined || gap(mouth, apple) <= 44)
+	);
+
+	function mouthAtScale(scale: number): Point {
+		return {
+			x: head.x + ((mouthAnchor.x - 0.5) * halfHead.x * 2 * scale) / size.x,
+			y: head.y + ((mouthAnchor.y - 0.5) * halfHead.y * 2 * scale) / size.y
+		};
+	}
 
 	function bounds(axis: keyof Point, margin: number) {
 		const min = Math.min(margin / size[axis], 0.5);
@@ -104,7 +121,12 @@
 		const offset = (sign * 104) / size[axis];
 		const forward = limit(axis, head[axis] + offset, appleMargin[axis]);
 		if (Math.abs(forward - head[axis]) * size[axis] > biteRadius + 14) {
-			return { ...head, [axis]: forward };
+			const target = mouthAtScale(playingScale);
+			return {
+				x: limit('x', target.x, appleMargin.x),
+				y: limit('y', target.y, appleMargin.y),
+				[axis]: forward
+			};
 		}
 
 		return findApple();
@@ -123,6 +145,8 @@
 		trail = [{ ...head, distance }];
 		tail = [];
 		collected = 0;
+		impact = undefined;
+		bite = undefined;
 		direction = directions[arrow];
 		velocity = direction;
 		reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -181,23 +205,59 @@
 		});
 	}
 
-	function hitsBody() {
+	function bodyContact() {
 		const headRadius = halfHead.x * headScale * 0.88;
-		return tail.some((segment, index) => {
+		for (const [wordIndex, segment] of tail.entries()) {
 			const dx = (head.x - segment.x) * size.x;
 			const dy = (head.y - segment.y) * size.y;
 			const cos = Math.cos(segment.angle);
 			const sin = Math.sin(segment.angle);
-			// Measure from the head to the closest point of the rotated word.
-			const outsideWidth = Math.max(0, Math.abs(dx * cos + dy * sin) - wordWidths[index] / 2);
-			const outsideHeight = Math.max(0, Math.abs(-dx * sin + dy * cos) - wordHalfHeight);
-			return Math.hypot(outsideWidth, outsideHeight) <= headRadius;
-		});
+			const along = dx * cos + dy * sin;
+			const across = -dx * sin + dy * cos;
+			// Find the point of the rotated word nearest to the head.
+			const halfWidth = wordWidths[wordIndex] / 2;
+			const contactX = Math.max(-halfWidth, Math.min(halfWidth, along));
+			const contactY = Math.max(-wordHalfHeight, Math.min(wordHalfHeight, across));
+			if (Math.hypot(along - contactX, across - contactY) <= headRadius) {
+				return {
+					wordIndex,
+					point: {
+						x: segment.x + (contactX * cos - contactY * sin) / size.x,
+						y: segment.y + (contactX * sin + contactY * cos) / size.y
+					}
+				};
+			}
+		}
 	}
 
 	function crash(reason: string) {
+		if (bite) {
+			apple = bite.start;
+			bite = undefined;
+		}
 		crashReason = reason;
 		phase = 'crashed';
+	}
+
+	function eat(seconds: number) {
+		if (!bite) {
+			if (gap(mouth, apple) <= biteRadius) bite = { start: apple, progress: 0 };
+			return;
+		}
+
+		bite.progress = Math.min(1, bite.progress + seconds / biteDuration);
+		const progress = bite.progress;
+		apple = {
+			x: bite.start.x + (mouth.x - bite.start.x) * progress,
+			y: bite.start.y + (mouth.y - bite.start.y) * progress
+		};
+		if (progress < 1) return;
+
+		bite = undefined;
+		collected++;
+		followTrail();
+		if (collected === words.length) phase = 'won';
+		else apple = findApple();
 	}
 
 	function move(seconds: number) {
@@ -232,14 +292,15 @@
 		followTrail();
 		if (hitsWall) {
 			crash('You hit the wall.');
-		} else if (hitsBody()) {
-			crash('You hit your own body.');
-		} else if (gap(head, apple) <= biteRadius) {
-			collected++;
-			followTrail();
-			if (collected === words.length) phase = 'won';
-			else apple = findApple();
+			return;
 		}
+		const contact = bodyContact();
+		if (contact) {
+			impact = contact;
+			crash('You hit your own body.');
+			return;
+		}
+		eat(seconds);
 	}
 
 	function pause() {
@@ -317,7 +378,7 @@
 				aria-label="Play word snake"
 				title="Play word snake (arrow keys)"
 			>
-				<PixelPortrait />
+				<PixelPortrait blinkEnabled={phase === 'intro'} />
 			</button>
 		</div>
 		<h1>{greeting}</h1>
@@ -339,11 +400,17 @@
 				style:transform={`translate(-50%, -50%) scale(${headScale})`}
 				aria-hidden="true"
 			>
-				<PixelPortrait />
+				<PixelPortrait {mouthOpen} blinkEnabled={phase === 'playing'} />
+				<span
+					class="mouth-anchor"
+					style:left={`${mouthAnchor.x * 100}%`}
+					style:top={`${mouthAnchor.y * 100}%`}
+				></span>
 			</div>
 			{#each tail as point, index (index)}
 				<span
 					class="segment"
+					class:hit={impact?.wordIndex === index}
 					style:translate={place(point)}
 					style:transform={`translate(-50%, -50%) rotate(${point.angle}rad)`}
 					aria-hidden="true"
@@ -351,8 +418,21 @@
 					{words[index]}
 				</span>
 			{/each}
+			{#if impact}
+				<div class="crash-burst" style:translate={place(impact.point)} aria-hidden="true">
+					{#each sparkAngles as angle (angle)}
+						<span style:--angle={`${angle}deg`}></span>
+					{/each}
+				</div>
+			{/if}
 			{#if phase !== 'won'}
-				<div class="apple" style:translate={place(apple)} aria-hidden="true">
+				<div
+					class="apple"
+					class:swallowing={bite !== undefined}
+					style:translate={place(apple)}
+					style:transform={`translate(-50%, -50%) scale(${1 - (bite?.progress ?? 0)})`}
+					aria-hidden="true"
+				>
 					<span class="fruit"></span>
 					{words[collected]}
 				</div>
@@ -448,6 +528,13 @@
 		height: 111px;
 	}
 
+	.mouth-anchor {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		transform: translate(-50%, -50%);
+	}
+
 	.segment,
 	.apple {
 		font-size: 14px;
@@ -462,6 +549,47 @@
 		color: #d4bba6;
 	}
 
+	.segment.hit {
+		color: #ffc0a8;
+	}
+
+	.crash-burst {
+		position: absolute;
+		inset: 0 auto auto 0;
+		z-index: 4;
+	}
+
+	.crash-burst span {
+		position: absolute;
+		width: 4px;
+		height: 4px;
+		background: #ffc0a8;
+		animation: scatter 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	}
+
+	.crash-burst span:nth-child(even) {
+		background: #fa7952;
+		animation-duration: 280ms;
+	}
+
+	@keyframes scatter {
+		from {
+			transform: rotate(var(--angle)) translateX(3px);
+			opacity: 1;
+		}
+
+		to {
+			transform: rotate(var(--angle)) translateX(34px) scale(0.3);
+			opacity: 0;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.crash-burst {
+			display: none;
+		}
+	}
+
 	.apple {
 		z-index: 1;
 		display: flex;
@@ -469,6 +597,10 @@
 		gap: 5px;
 		color: #ffc1a8;
 		font-weight: 600;
+	}
+
+	.apple.swallowing {
+		z-index: 3;
 	}
 
 	.fruit {

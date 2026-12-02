@@ -14,7 +14,7 @@ async function center(locator: Locator) {
 
 async function eatApple(page: Page, word: string, collected: number) {
 	const apple = page.locator('.apple');
-	const head = page.locator('.head');
+	const mouth = page.locator('.mouth-anchor');
 	const segments = page.locator('.segment');
 	await expect(apple).toHaveText(word);
 
@@ -23,8 +23,12 @@ async function eatApple(page: Page, word: string, collected: number) {
 	for (let attempt = 0; attempt < 16; attempt++) {
 		if ((await segments.count()) > collected) return;
 		expect(await page.getByRole('status').innerText()).not.toMatch(/You hit/);
+		if (await page.locator('.apple.swallowing').count()) {
+			await page.clock.runFor(135);
+			continue;
+		}
 		const target = await center(apple);
-		const current = await center(head);
+		const current = await center(mouth);
 		const x = target.x - current.x;
 		const y = target.y - current.y;
 		const horizontal = Math.abs(x) >= Math.abs(y);
@@ -57,10 +61,12 @@ test('the portrait glides from its real homepage position and eats all the words
 	const viewport = page.viewportSize()!;
 	const course = [
 		...[850, 960, 1070, 1180].map((x) => [x, originalHead.y]),
-		...[360, 490, 620].map((y) => [1180, y]),
-		...[1050, 920, 790, 660, 530, 400, 270, 140].map((x) => [x, 620]),
-		...[500, 380, 260, 140].map((y) => [140, y]),
-		...[275, 410, 545].map((x) => [x, 140])
+		...[360, 490, 620].map((y) => [1198, y]),
+		...[1050, 920, 790, 660, 530, 400, 270, 140].map((x) => [x, 642]),
+		...[500, 380, 260, 140].map((y) => [116, y]),
+		[74, 95],
+		[245, 65],
+		[410, 65]
 	];
 	await page.evaluate(
 		({ course, viewport }) => {
@@ -124,9 +130,17 @@ test('pausing freezes the head, vertical words rotate, and running into one ends
 	await expect(page.getByRole('status')).toContainText('Paused. 0 /');
 
 	await page.keyboard.press('ArrowDown');
-	await page.clock.runFor(550);
+	await page.clock.runFor(340);
+	await expect(head.locator('svg')).toHaveAttribute('data-expression', 'bite');
+	const normalApple = (await page.locator('.apple').boundingBox())!.width;
+	await page.clock.runFor(105);
+	await expect(page.locator('.apple.swallowing')).toHaveCount(1);
+	expect((await page.locator('.apple').boundingBox())!.width).toBeLessThan(normalApple);
+	await expect(page.locator('.segment')).toHaveCount(0);
+	await page.clock.runFor(150);
 	const word = page.locator('.segment').first();
 	await expect(word).toHaveText('Hey.');
+	await expect(head.locator('svg')).toHaveAttribute('data-expression', 'neutral');
 	const rotation = await word.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform));
 	expect(rotation.a).toBeCloseTo(0);
 	expect(rotation.b).toBeCloseTo(1);
@@ -134,6 +148,8 @@ test('pausing freezes the head, vertical words rotate, and running into one ends
 	await page.keyboard.press('ArrowUp');
 	await page.clock.runFor(650);
 	await expect(page.getByRole('status')).toContainText('You hit your own body.');
+	await expect(page.locator('.segment.hit')).toHaveText('Hey.');
+	await expect(page.locator('.crash-burst > span')).toHaveCount(8);
 	const crashed = await center(head);
 	await page.clock.runFor(500);
 	expect(await center(head)).toEqual(crashed);
@@ -147,9 +163,36 @@ test('the head can pass the intro and crashes at the viewport wall', async ({ pa
 	await page.keyboard.press('ArrowRight');
 	await page.clock.runFor(3600);
 	await expect(page.getByRole('status')).toContainText('You hit the wall.');
+	await expect(page.locator('.crash-burst')).toHaveCount(0);
 	const head = (await page.locator('.head').boundingBox())!;
 	expect(head.x).toBeGreaterThan(intro.x + intro.width);
 	expect(head.x + head.width).toBeCloseTo(page.viewportSize()!.width, 1);
+});
+
+test('the portrait blinks briefly at independently chosen intervals', async ({ page }) => {
+	await page.addInitScript(() => {
+		const draws = [0, 2 ** 31];
+		Object.defineProperty(crypto, 'getRandomValues', {
+			value: (values: Uint32Array) => {
+				values[0] = draws.shift() ?? 0;
+				return values;
+			}
+		});
+	});
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 1000));
+	await page.goto('/', { waitUntil: 'networkidle' });
+	const portrait = page.getByRole('img', { name: /Pixel portrait/ });
+
+	await expect(portrait).toHaveAttribute('data-expression', 'neutral');
+	await page.clock.runFor(3200);
+	await expect(portrait).toHaveAttribute('data-expression', 'blink');
+	await page.clock.runFor(125);
+	await expect(portrait).toHaveAttribute('data-expression', 'neutral');
+	await page.clock.runFor(5000);
+	await expect(portrait).toHaveAttribute('data-expression', 'neutral');
+	await page.clock.runFor(850);
+	await expect(portrait).toHaveAttribute('data-expression', 'blink');
 });
 
 test('touch controls steer in the homepage layout and restore it on exit', async ({ browser }) => {
