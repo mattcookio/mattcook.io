@@ -169,6 +169,30 @@ test('the head can pass the intro and crashes at the viewport wall', async ({ pa
 	expect(head.x + head.width).toBeCloseTo(page.viewportSize()!.width, 1);
 });
 
+test('wide screens cross at the same pace while narrow screens keep the existing speed', async ({
+	page
+}) => {
+	await openGame(page);
+	const head = page.locator('.head');
+	const distances: number[] = [];
+	for (const width of [360, 1280, 3840]) {
+		await page.setViewportSize({ width, height: 720 });
+		await page.keyboard.press('ArrowRight');
+		const start = await center(head);
+		await page.clock.runFor(320);
+		distances.push((await center(head)).x - start.x);
+		if (width !== 3840) await page.keyboard.press('Escape');
+	}
+
+	const [phone, desktop, wide] = distances;
+	expect(phone).toBeCloseTo(desktop, 0);
+	expect(wide / 3840).toBeCloseTo(desktop / 1280, 3);
+
+	await page.clock.runFor(3300);
+	await expect(page.getByRole('status')).toContainText('You hit the wall.');
+	await expect(page.locator('.segment').first()).toHaveText('Hey.');
+});
+
 test('the portrait blinks briefly at independently chosen intervals', async ({ page }) => {
 	await page.addInitScript(() => {
 		const draws = [0, 2 ** 31];

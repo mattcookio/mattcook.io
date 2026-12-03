@@ -16,7 +16,9 @@
 	type Phase = 'intro' | 'playing' | 'paused' | 'won' | 'crashed';
 	type Segment = Point & { angle: number };
 
-	const startingSpeed = 190; // CSS pixels per second.
+	const startingSpeed = 190; // CSS pixels per second at the reference size.
+	const referenceSpan = 1280;
+	const maxStepDistance = 10;
 	const speedPerWord = 5;
 	const biteRadius = 17;
 	const biteDuration = 0.12;
@@ -49,10 +51,13 @@
 	let trail: Sample[] = [];
 	let distance = 0;
 	let shrinkTime = 0;
+	// Keep crossing time consistent as the longest side grows, with a floor for phones.
+	const speedScale = $derived(Math.max(1, Math.max(size.x, size.y) / referenceSpan));
 	const mouth = $derived(mouthAtScale(headScale));
 	const mouthOpen = $derived.by(
 		() =>
-			(phase === 'playing' || phase === 'paused') && (bite !== undefined || gap(mouth, apple) <= 44)
+			(phase === 'playing' || phase === 'paused') &&
+			(bite !== undefined || gap(mouth, apple) <= biteRadius + 27 * speedScale)
 	);
 
 	function mouthAtScale(scale: number): Point {
@@ -118,7 +123,7 @@
 	function firstApple() {
 		const axis = direction.x ? 'x' : 'y';
 		const sign = direction[axis];
-		const offset = (sign * 104) / size[axis];
+		const offset = (sign * 104 * speedScale) / size[axis];
 		const forward = limit(axis, head[axis] + offset, appleMargin[axis]);
 		if (Math.abs(forward - head[axis]) * size[axis] > biteRadius + 14) {
 			const target = mouthAtScale(playingScale);
@@ -260,10 +265,19 @@
 		else apple = findApple();
 	}
 
-	function move(seconds: number) {
-		const blend = reducedMotion ? 1 : 1 - Math.exp(-seconds / 0.055);
-		const speed = startingSpeed + collected * speedPerWord;
-		const travel = seconds * speed * (reducedMotion ? 0.7 : 1);
+	function advance(seconds: number) {
+		const pace = (startingSpeed + collected * speedPerWord) * speedScale;
+		const speed = pace * (reducedMotion ? 0.7 : 1);
+		// Check small enough steps that a slow frame cannot skip past a word.
+		const steps = Math.max(1, Math.ceil((seconds * speed) / maxStepDistance));
+		for (let step = 0; step < steps && phase === 'playing'; step++) {
+			move(seconds / steps, speed);
+		}
+	}
+
+	function move(seconds: number, speed: number) {
+		const blend = reducedMotion ? 1 : 1 - Math.exp((-seconds * speedScale) / 0.055);
+		const travel = seconds * speed;
 		velocity = {
 			x: velocity.x + (direction.x - velocity.x) * blend,
 			y: velocity.y + (direction.y - velocity.y) * blend
@@ -356,7 +370,7 @@
 		let frame = requestAnimationFrame(animate);
 		function animate(now: number) {
 			if (phase !== 'playing') return;
-			if (previous !== undefined) move(Math.min(now - previous, 40) / 1000);
+			if (previous !== undefined) advance(Math.min(now - previous, 40) / 1000);
 			previous = now;
 			if (phase === 'playing') frame = requestAnimationFrame(animate);
 		}
