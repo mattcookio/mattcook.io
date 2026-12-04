@@ -12,7 +12,7 @@ async function center(locator: Locator) {
 	return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 }
 
-async function eatApple(page: Page, word: string, collected: number) {
+async function eatApple(page: Page, word: string, collected: number, paceScale: number) {
 	const apple = page.locator('.apple');
 	const mouth = page.locator('.mouth-anchor');
 	const segments = page.locator('.segment');
@@ -24,7 +24,7 @@ async function eatApple(page: Page, word: string, collected: number) {
 		if ((await segments.count()) > collected) return;
 		expect(await page.getByRole('status').innerText()).not.toMatch(/You hit/);
 		if (await page.locator('.apple.swallowing').count()) {
-			await page.clock.runFor(135);
+			await page.clock.runFor(100);
 			continue;
 		}
 		const target = await center(apple);
@@ -36,7 +36,7 @@ async function eatApple(page: Page, word: string, collected: number) {
 		await page.keyboard.press(
 			horizontal ? (x < 0 ? 'ArrowLeft' : 'ArrowRight') : y < 0 ? 'ArrowUp' : 'ArrowDown'
 		);
-		const pace = 190 + collected * 5;
+		const pace = (190 + collected * 5) * paceScale;
 		await page.clock.runFor(Math.min(550, Math.max(45, ((Math.abs(delta) - 8) / pace) * 1000)));
 	}
 	await expect(segments).toHaveCount(collected + 1);
@@ -46,6 +46,7 @@ test('the portrait glides from its real homepage position and eats all the words
 	page
 }) => {
 	test.slow();
+	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await openGame(page);
 	const heading = page.getByRole('heading', { level: 1 });
 	const intro = page.locator('.intro p');
@@ -60,21 +61,19 @@ test('the portrait glides from its real homepage position and eats all the words
 	// exercise every word without needing to steer through the existing body.
 	const viewport = page.viewportSize()!;
 	const course = [
-		...[850, 960, 1070, 1180].map((x) => [x, originalHead.y]),
-		...[360, 490, 620].map((y) => [1198, y]),
-		...[1050, 920, 790, 660, 530, 400, 270, 140].map((x) => [x, 642]),
-		...[500, 380, 260, 140].map((y) => [116, y]),
-		[74, 95],
-		[245, 65],
-		[410, 65]
+		...[850, 950, 1050, 1140].map((x) => [x, originalHead.y + 34.5]),
+		...[385, 480, 580].map((y) => [1147, y]),
+		...[1040, 915, 790, 665, 540, 415, 290, 165].map((x) => [x, 594]),
+		...[500, 405, 310, 225].map((y) => [150, y]),
+		...[272, 410, 545].map((x) => [x, 208])
 	];
 	await page.evaluate(
 		({ course, viewport }) => {
 			const random = Math.random;
 			const draws = course.flatMap(([x, y]) =>
 				Array.from({ length: 16 }, () => [
-					(x - 54) / (viewport.width - 108),
-					(y - 26) / (viewport.height - 52)
+					(x - 60) / (viewport.width - 120),
+					(y - 94) / (viewport.height - 128)
 				]).flat()
 			);
 			Math.random = () => draws.shift() ?? random();
@@ -96,18 +95,17 @@ test('the portrait glides from its real homepage position and eats all the words
 
 	await page.clock.runFor(64);
 	const moved = await center(head);
-	expect(moved.x).toBeGreaterThan(originalHead.x + 8);
-	expect(moved.x).toBeLessThan(originalHead.x + 14);
+	expect(moved.x).toBeGreaterThan(originalHead.x + 5);
+	expect(moved.x).toBeLessThan(originalHead.x + 10);
 	expect(moved.y).toBeCloseTo(originalHead.y, 1);
-	const shrinking = (await head.boundingBox())!.width;
-	expect(shrinking).toBeLessThan(90);
-	expect(shrinking).toBeGreaterThan(38);
+	expect((await head.boundingBox())?.width).toBeCloseTo(90);
 
-	for (const [index, word] of words.entries()) await eatApple(page, word, index);
+	for (const [index, word] of words.entries()) await eatApple(page, word, index, 0.7);
 
 	await expect(game.locator('.segment')).toHaveText(words);
 	await expect(game.locator('.apple')).toHaveCount(0);
-	expect((await head.boundingBox())?.width).toBeCloseTo(37.8, 1);
+	await expect(head).toHaveCSS('width', '90px');
+	await expect(head).toHaveCSS('height', '111px');
 	await expect(page.getByRole('status')).toHaveText(`All ${words.length} words collected.`);
 	expect(await links.boundingBox()).toEqual(originalLinks);
 
@@ -130,11 +128,16 @@ test('pausing freezes the head, vertical words rotate, and running into one ends
 	await expect(page.getByRole('status')).toContainText('Paused. 0 /');
 
 	await page.keyboard.press('ArrowDown');
-	await page.clock.runFor(340);
+	await page.clock.runFor(220);
 	await expect(head.locator('svg')).toHaveAttribute('data-expression', 'bite');
 	const normalApple = (await page.locator('.apple').boundingBox())!.width;
-	await page.clock.runFor(105);
+	await page.clock.runFor(140);
 	await expect(page.locator('.apple.swallowing')).toHaveCount(1);
+	await expect(head.locator('.mouth-window')).toHaveCSS('clip-path', /^polygon\(/);
+	const tilt = await head.evaluate(
+		(element) => new DOMMatrix(getComputedStyle(element).transform).b
+	);
+	expect(Math.abs(tilt)).toBeGreaterThan(0.05);
 	expect((await page.locator('.apple').boundingBox())!.width).toBeLessThan(normalApple);
 	await expect(page.locator('.segment')).toHaveCount(0);
 	await page.clock.runFor(150);
@@ -169,7 +172,7 @@ test('the head can pass the intro and crashes at the viewport wall', async ({ pa
 	expect(head.x + head.width).toBeCloseTo(page.viewportSize()!.width, 1);
 });
 
-test('wide screens cross at the same pace while narrow screens keep the existing speed', async ({
+test('wide screens cover more of the viewport while narrow screens keep the existing speed', async ({
 	page
 }) => {
 	await openGame(page);
@@ -186,7 +189,7 @@ test('wide screens cross at the same pace while narrow screens keep the existing
 
 	const [phone, desktop, wide] = distances;
 	expect(phone).toBeCloseTo(desktop, 0);
-	expect(wide / 3840).toBeCloseTo(desktop / 1280, 3);
+	expect(wide / 3840).toBeGreaterThan(1.35 * (desktop / 1280));
 
 	await page.clock.runFor(3300);
 	await expect(page.getByRole('status')).toContainText('You hit the wall.');

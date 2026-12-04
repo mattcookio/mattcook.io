@@ -21,12 +21,11 @@
 	const maxStepDistance = 10;
 	const speedPerWord = 5;
 	const biteRadius = 17;
-	const biteDuration = 0.12;
-	const mouthAnchor = { x: 0.42, y: 0.8 };
+	const biteDuration = 0.18;
+	const mouthAnchor = { x: 0.42, y: 30 / 37 };
 	const halfHead = { x: 45, y: 55.5 };
-	const playingScale = 0.42;
-	const shrinkDuration = 0.28;
-	const appleMargin = { x: 54, y: 26 };
+	// Leave room to reach fruit with the mouth below the center of the portrait.
+	const appleInsets = { x: [60, 60], y: [94, 34] } as const;
 	const wordHalfHeight = 8;
 	let wordWidths: number[] = [];
 	let wordOffsets: number[] = [];
@@ -35,11 +34,11 @@
 	let head: Point = $state({ x: 0.5, y: 0.5 });
 	let apple: Point = $state({ x: 0.5, y: 0.5 });
 	let tail: Segment[] = $state([]);
-	let headScale = $state(1);
+	let headAngle = $state(0);
 	let crashReason = $state('');
 	let impact = $state<{ point: Point; wordIndex: number }>();
 	const sparkAngles = [-162, -119, -74, -25, 19, 66, 112, 158];
-	let bite = $state<{ start: Point; progress: number }>();
+	let bite = $state<{ start: Point; progress: number; tilt: number }>();
 	let collected = $state(0);
 	let playfield = $state<HTMLElement>();
 	let controls = $state<HTMLDivElement>();
@@ -50,30 +49,54 @@
 	let reducedMotion = false;
 	let trail: Sample[] = [];
 	let distance = 0;
-	let shrinkTime = 0;
-	// Keep crossing time consistent as the longest side grows, with a floor for phones.
-	const speedScale = $derived(Math.max(1, Math.max(size.x, size.y) / referenceSpan));
-	const mouth = $derived(mouthAtScale(headScale));
+	// Give larger viewports shorter crossing times while retaining phone speed.
+	const speedScale = $derived(1 + 1.65 * Math.max(0, Math.max(size.x, size.y) / referenceSpan - 1));
+	const mouth = $derived(mouthAtAngle(headAngle));
+	const appleScale = $derived(1 - (bite?.progress ?? 0) * 0.72);
+	const appleOpacity = $derived(bite ? Math.min(1, (1 - bite.progress) * 4) : 1);
 	const mouthOpen = $derived.by(
 		() =>
 			(phase === 'playing' || phase === 'paused') &&
 			(bite !== undefined || gap(mouth, apple) <= biteRadius + 27 * speedScale)
 	);
 
-	function mouthAtScale(scale: number): Point {
+	function rotate({ x, y }: Point, angle: number): Point {
+		const cos = Math.cos(angle);
+		const sin = Math.sin(angle);
+		return { x: x * cos - y * sin, y: x * sin + y * cos };
+	}
+
+	function mouthAtAngle(angle: number): Point {
+		const offset = rotate(
+			{ x: (mouthAnchor.x * 2 - 1) * halfHead.x, y: (mouthAnchor.y * 2 - 1) * halfHead.y },
+			angle
+		);
+		return { x: head.x + offset.x / size.x, y: head.y + offset.y / size.y };
+	}
+
+	function appleInHead() {
+		const offset = rotate(
+			{ x: (apple.x - head.x) * size.x, y: (apple.y - head.y) * size.y },
+			-headAngle
+		);
+		return `${halfHead.x + offset.x}px ${halfHead.y + offset.y}px`;
+	}
+
+	function headExtent() {
+		const cos = Math.abs(Math.cos(headAngle));
+		const sin = Math.abs(Math.sin(headAngle));
+		return { x: halfHead.x * cos + halfHead.y * sin, y: halfHead.x * sin + halfHead.y * cos };
+	}
+
+	function bounds(axis: keyof Point, near: number, far = near) {
 		return {
-			x: head.x + ((mouthAnchor.x - 0.5) * halfHead.x * 2 * scale) / size.x,
-			y: head.y + ((mouthAnchor.y - 0.5) * halfHead.y * 2 * scale) / size.y
+			min: Math.min(near / size[axis], 0.5),
+			max: 1 - Math.min(far / size[axis], 0.5)
 		};
 	}
 
-	function bounds(axis: keyof Point, margin: number) {
-		const min = Math.min(margin / size[axis], 0.5);
-		return { min, max: 1 - min };
-	}
-
-	function limit(axis: keyof Point, value: number, margin: number) {
-		const { min, max } = bounds(axis, margin);
+	function limit(axis: keyof Point, value: number, near: number, far = near) {
+		const { min, max } = bounds(axis, near, far);
 		return Math.max(min, Math.min(max, value));
 	}
 
@@ -91,8 +114,8 @@
 	}
 
 	function findApple() {
-		const horizontal = bounds('x', appleMargin.x);
-		const vertical = bounds('y', appleMargin.y);
+		const horizontal = bounds('x', ...appleInsets.x);
+		const vertical = bounds('y', ...appleInsets.y);
 		let best = apple;
 		let bestClearance = -Infinity;
 		const toolbar = controls?.getBoundingClientRect();
@@ -106,8 +129,8 @@
 			if (toolbar) {
 				const { x, y } = toPixels(point);
 				const overlapsToolbar =
-					x > toolbar.left - appleMargin.x &&
-					x < toolbar.right + appleMargin.x &&
+					x > toolbar.left - appleInsets.x[0] &&
+					x < toolbar.right + appleInsets.x[0] &&
 					y > toolbar.top - 10 &&
 					y < toolbar.bottom + 10;
 				if (overlapsToolbar) clearance -= size.x + size.y;
@@ -124,12 +147,13 @@
 		const axis = direction.x ? 'x' : 'y';
 		const sign = direction[axis];
 		const offset = (sign * 104 * speedScale) / size[axis];
-		const forward = limit(axis, head[axis] + offset, appleMargin[axis]);
+		const [near, far] = appleInsets[axis];
+		const forward = limit(axis, head[axis] + offset, near + 14, far + 14);
 		if (Math.abs(forward - head[axis]) * size[axis] > biteRadius + 14) {
-			const target = mouthAtScale(playingScale);
+			const target = mouthAtAngle(0);
 			return {
-				x: limit('x', target.x, appleMargin.x),
-				y: limit('y', target.y, appleMargin.y),
+				x: limit('x', target.x, ...appleInsets.x),
+				y: limit('y', target.y, ...appleInsets.y),
 				[axis]: forward
 			};
 		}
@@ -155,11 +179,10 @@
 		direction = directions[arrow];
 		velocity = direction;
 		reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		headScale = reducedMotion ? playingScale : 1;
-		shrinkTime = 0;
+		headAngle = 0;
 		const context = document.createElement('canvas').getContext('2d');
 		if (context) context.font = `14px ${getComputedStyle(playfield).fontFamily}`;
-		let offset = halfHead.y * playingScale + 14;
+		let offset = halfHead.y + 14;
 		wordWidths = words.map((word) => context?.measureText(word).width ?? word.length * 8);
 		wordOffsets = wordWidths.map((width) => {
 			const center = offset + width / 2;
@@ -211,7 +234,7 @@
 	}
 
 	function bodyContact() {
-		const headRadius = halfHead.x * headScale * 0.88;
+		const headRadius = halfHead.x * 0.88;
 		for (const [wordIndex, segment] of tail.entries()) {
 			const dx = (head.x - segment.x) * size.x;
 			const dy = (head.y - segment.y) * size.y;
@@ -246,12 +269,16 @@
 
 	function eat(seconds: number) {
 		if (!bite) {
-			if (gap(mouth, apple) <= biteRadius) bite = { start: apple, progress: 0 };
+			if (gap(mouth, apple) <= biteRadius) {
+				const side = Math.sign(headAngle || -direction.x || 1);
+				bite = { start: apple, progress: 0, tilt: side * Math.max(0.14, Math.abs(headAngle)) };
+			}
 			return;
 		}
 
-		bite.progress = Math.min(1, bite.progress + seconds / biteDuration);
-		const progress = bite.progress;
+		const duration = Math.max(0.09, biteDuration / Math.sqrt(speedScale));
+		bite.progress = Math.min(1, bite.progress + seconds / duration);
+		const progress = bite.progress ** 2;
 		apple = {
 			x: bite.start.x + (mouth.x - bite.start.x) * progress,
 			y: bite.start.y + (mouth.y - bite.start.y) * progress
@@ -282,16 +309,23 @@
 			x: velocity.x + (direction.x - velocity.x) * blend,
 			y: velocity.y + (direction.y - velocity.y) * blend
 		};
-		if (headScale > playingScale) {
-			shrinkTime += seconds;
-			const remaining = Math.max(0, 1 - shrinkTime / shrinkDuration);
-			headScale = playingScale + (1 - playingScale) * remaining ** 3;
+		if (!reducedMotion) {
+			const towardsApple = ((apple.x - head.x) * size.x) / 60;
+			const lean = -0.3 * Math.max(-1, Math.min(1, towardsApple));
+			const tilt = bite
+				? bite.tilt * (1 + 0.24 * Math.sin(bite.progress * Math.PI))
+				: mouthOpen
+					? lean
+					: 0;
+			headAngle += (tilt - headAngle) * (1 - Math.exp(-seconds / 0.046));
+			if (Math.abs(headAngle) < 0.001) headAngle = 0;
 		}
+		const extent = headExtent();
 		const next = { ...head };
 		let hitsWall = false;
 		for (const axis of ['x', 'y'] as const) {
 			const target = head[axis] + (velocity[axis] * travel) / size[axis];
-			next[axis] = limit(axis, target, halfHead[axis] * headScale);
+			next[axis] = limit(axis, target, extent[axis]);
 			hitsWall ||= next[axis] !== target;
 		}
 		const moved = gap(next, head);
@@ -351,12 +385,12 @@
 			size = { x: entry.contentRect.width, y: entry.contentRect.height };
 			if (phase !== 'intro') {
 				apple = {
-					x: limit('x', apple.x, appleMargin.x),
-					y: limit('y', apple.y, appleMargin.y)
+					x: limit('x', apple.x, ...appleInsets.x),
+					y: limit('y', apple.y, ...appleInsets.y)
 				};
 				head = {
-					x: limit('x', head.x, halfHead.x * headScale),
-					y: limit('y', head.y, halfHead.y * headScale)
+					x: limit('x', head.x, headExtent().x),
+					y: limit('y', head.y, headExtent().y)
 				};
 			}
 		});
@@ -380,6 +414,11 @@
 
 <svelte:window onkeydown={handleKeydown} onblur={pause} />
 <svelte:document onvisibilitychange={() => document.hidden && pause()} />
+
+{#snippet appleLabel()}
+	<span class="fruit"></span>
+	{words[collected]}
+{/snippet}
 
 <div class="intro">
 	<div class:concealed={phase !== 'intro'} inert={phase !== 'intro'}>
@@ -411,10 +450,22 @@
 			<div
 				class="head"
 				style:translate={place(head)}
-				style:transform={`translate(-50%, -50%) scale(${headScale})`}
+				style:transform={`translate(-50%, -50%) rotate(${headAngle}rad)`}
 				aria-hidden="true"
 			>
 				<PixelPortrait {mouthOpen} blinkEnabled={phase === 'playing'} />
+				{#if bite}
+					<div class="mouth-window">
+						<div
+							class="apple-visual"
+							style:translate={appleInHead()}
+							style:transform={`translate(-50%, -50%) rotate(${-headAngle}rad) scale(${appleScale})`}
+							style:opacity={appleOpacity}
+						>
+							{@render appleLabel()}
+						</div>
+					</div>
+				{/if}
 				<span
 					class="mouth-anchor"
 					style:left={`${mouthAnchor.x * 100}%`}
@@ -444,11 +495,11 @@
 					class="apple"
 					class:swallowing={bite !== undefined}
 					style:translate={place(apple)}
-					style:transform={`translate(-50%, -50%) scale(${1 - (bite?.progress ?? 0)})`}
+					style:transform={`translate(-50%, -50%) scale(${appleScale})`}
+					style:opacity={appleOpacity}
 					aria-hidden="true"
 				>
-					<span class="fruit"></span>
-					{words[collected]}
+					{@render appleLabel()}
 				</div>
 			{/if}
 		{/if}
@@ -530,7 +581,8 @@
 
 	.head,
 	.segment,
-	.apple {
+	.apple,
+	.apple-visual {
 		position: absolute;
 		inset: 0 auto auto 0;
 		transform: translate(-50%, -50%);
@@ -550,7 +602,8 @@
 	}
 
 	.segment,
-	.apple {
+	.apple,
+	.apple-visual {
 		font-size: 14px;
 		line-height: 1.2;
 		white-space: nowrap;
@@ -606,6 +659,10 @@
 
 	.apple {
 		z-index: 1;
+	}
+
+	.apple,
+	.apple-visual {
 		display: flex;
 		align-items: center;
 		gap: 5px;
@@ -613,8 +670,24 @@
 		font-weight: 600;
 	}
 
-	.apple.swallowing {
-		z-index: 3;
+	.mouth-window {
+		position: absolute;
+		inset: 0;
+		/* The opening follows the 3px pixels of the bite sprite. */
+		clip-path: polygon(
+			24px 84px,
+			51px 84px,
+			51px 90px,
+			48px 90px,
+			48px 93px,
+			45px 93px,
+			45px 96px,
+			30px 96px,
+			30px 93px,
+			27px 93px,
+			27px 90px,
+			24px 90px
+		);
 	}
 
 	.fruit {
