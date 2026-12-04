@@ -24,8 +24,7 @@
 	const biteDuration = 0.18;
 	const mouthAnchor = { x: 0.42, y: 30 / 37 };
 	const halfHead = { x: 45, y: 55.5 };
-	// Leave room to reach fruit with the mouth below the center of the portrait.
-	const appleInsets = { x: [60, 60], y: [94, 34] } as const;
+	const appleInsets = { x: [60, 60], y: [40, 40] } as const;
 	const wordHalfHeight = 8;
 	let wordWidths: number[] = [];
 	let wordOffsets: number[] = [];
@@ -34,7 +33,9 @@
 	let head: Point = $state({ x: 0.5, y: 0.5 });
 	let apple: Point = $state({ x: 0.5, y: 0.5 });
 	let tail: Segment[] = $state([]);
-	let headAngle = $state(0);
+	let heading = $state(0);
+	let biteLean = $state(0);
+	const headAngle = $derived(heading + biteLean);
 	let crashReason = $state('');
 	let impact = $state<{ point: Point; wordIndex: number }>();
 	const sparkAngles = [-162, -119, -74, -25, 19, 66, 112, 158];
@@ -64,6 +65,11 @@
 		const cos = Math.cos(angle);
 		const sin = Math.sin(angle);
 		return { x: x * cos - y * sin, y: x * sin + y * cos };
+	}
+
+	function facing({ x, y }: Point) {
+		// The unrotated sprite has its mouth below its center.
+		return Math.atan2(-x, y);
 	}
 
 	function mouthAtAngle(angle: number): Point {
@@ -150,7 +156,7 @@
 		const [near, far] = appleInsets[axis];
 		const forward = limit(axis, head[axis] + offset, near + 14, far + 14);
 		if (Math.abs(forward - head[axis]) * size[axis] > biteRadius + 14) {
-			const target = mouthAtAngle(0);
+			const target = mouthAtAngle(facing(direction));
 			return {
 				x: limit('x', target.x, ...appleInsets.x),
 				y: limit('y', target.y, ...appleInsets.y),
@@ -179,7 +185,8 @@
 		direction = directions[arrow];
 		velocity = direction;
 		reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		headAngle = 0;
+		heading = reducedMotion ? facing(direction) : 0;
+		biteLean = 0;
 		const context = document.createElement('canvas').getContext('2d');
 		if (context) context.font = `14px ${getComputedStyle(playfield).fontFamily}`;
 		let offset = halfHead.y + 14;
@@ -270,8 +277,8 @@
 	function eat(seconds: number) {
 		if (!bite) {
 			if (gap(mouth, apple) <= biteRadius) {
-				const side = Math.sign(headAngle || -direction.x || 1);
-				bite = { start: apple, progress: 0, tilt: side * Math.max(0.14, Math.abs(headAngle)) };
+				const side = Math.sign(biteLean || 1);
+				bite = { start: apple, progress: 0, tilt: side * Math.max(0.14, Math.abs(biteLean)) };
 			}
 			return;
 		}
@@ -309,16 +316,28 @@
 			x: velocity.x + (direction.x - velocity.x) * blend,
 			y: velocity.y + (direction.y - velocity.y) * blend
 		};
+		const desiredHeading = facing(velocity);
+		const turn = desiredHeading - heading;
+		const shortestTurn = Math.atan2(Math.sin(turn), Math.cos(turn));
+		if (reducedMotion || Math.abs(shortestTurn) < 0.001) {
+			heading = desiredHeading;
+		} else {
+			heading += shortestTurn * (1 - Math.exp((-seconds * speedScale) / 0.035));
+		}
+
 		if (!reducedMotion) {
-			const towardsApple = ((apple.x - head.x) * size.x) / 60;
-			const lean = -0.3 * Math.max(-1, Math.min(1, towardsApple));
+			const appleOffset = rotate(
+				{ x: (apple.x - head.x) * size.x, y: (apple.y - head.y) * size.y },
+				-heading
+			);
+			const lean = -0.3 * Math.max(-1, Math.min(1, appleOffset.x / 60));
 			const tilt = bite
 				? bite.tilt * (1 + 0.24 * Math.sin(bite.progress * Math.PI))
 				: mouthOpen
 					? lean
 					: 0;
-			headAngle += (tilt - headAngle) * (1 - Math.exp(-seconds / 0.046));
-			if (Math.abs(headAngle) < 0.001) headAngle = 0;
+			biteLean += (tilt - biteLean) * (1 - Math.exp(-seconds / 0.046));
+			if (Math.abs(biteLean) < 0.001) biteLean = 0;
 		}
 		const extent = headExtent();
 		const next = { ...head };

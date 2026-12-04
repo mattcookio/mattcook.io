@@ -61,11 +61,10 @@ test('the portrait glides from its real homepage position and eats all the words
 	// exercise every word without needing to steer through the existing body.
 	const viewport = page.viewportSize()!;
 	const course = [
-		...[850, 950, 1050, 1140].map((x) => [x, originalHead.y + 34.5]),
-		...[385, 480, 580].map((y) => [1147, y]),
-		...[1040, 915, 790, 665, 540, 415, 290, 165].map((x) => [x, 594]),
-		...[500, 405, 310, 225].map((y) => [150, y]),
-		...[272, 410, 545].map((x) => [x, 208])
+		...[850, 950, 1050, 1140].map((x) => [x, originalHead.y + 7.2]),
+		...[385, 480, 580].map((y) => [1107, y]),
+		...[1040, 915, 790, 665, 540, 415, 290, 165].map((x) => [x, 548]),
+		...[480, 395, 310, 225, 168, 112, 56].map((y) => [178, y])
 	];
 	await page.evaluate(
 		({ course, viewport }) => {
@@ -73,7 +72,7 @@ test('the portrait glides from its real homepage position and eats all the words
 			const draws = course.flatMap(([x, y]) =>
 				Array.from({ length: 16 }, () => [
 					(x - 60) / (viewport.width - 120),
-					(y - 94) / (viewport.height - 128)
+					(y - 40) / (viewport.height - 80)
 				]).flat()
 			);
 			Math.random = () => draws.shift() ?? random();
@@ -91,14 +90,16 @@ test('the portrait glides from its real homepage position and eats all the words
 	expect(await links.boundingBox()).toEqual(originalLinks);
 	await expect(game).toHaveCSS('background-image', 'none');
 	expect(await game.boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
-	expect((await head.boundingBox())?.width).toBeCloseTo(90);
+	await expect(head).toHaveCSS('width', '90px');
+	await expect(head).toHaveCSS('height', '111px');
 
 	await page.clock.runFor(64);
 	const moved = await center(head);
 	expect(moved.x).toBeGreaterThan(originalHead.x + 5);
 	expect(moved.x).toBeLessThan(originalHead.x + 10);
 	expect(moved.y).toBeCloseTo(originalHead.y, 1);
-	expect((await head.boundingBox())?.width).toBeCloseTo(90);
+	await expect(head).toHaveCSS('width', '90px');
+	await expect(head).toHaveCSS('height', '111px');
 
 	for (const [index, word] of words.entries()) await eatApple(page, word, index, 0.7);
 
@@ -158,6 +159,25 @@ test('pausing freezes the head, vertical words rotate, and running into one ends
 	expect(await center(head)).toEqual(crashed);
 	await page.getByRole('button', { name: 'Play again' }).press('Enter');
 	await expect(page.getByRole('status')).toContainText('0 /');
+});
+
+test('the full-size portrait leads with its mouth in all four directions', async ({ page }) => {
+	await openGame(page);
+	const head = page.locator('.head');
+	const mouth = page.locator('.mouth-anchor');
+	for (const [key, x, y] of [
+		['ArrowRight', 1, 0],
+		['ArrowDown', 0, 1],
+		['ArrowLeft', -1, 0],
+		['ArrowUp', 0, -1]
+	] as const) {
+		await page.keyboard.press(key);
+		await page.clock.runFor(192);
+		const face = await center(head);
+		const opening = await center(mouth);
+		expect((opening.x - face.x) * x + (opening.y - face.y) * y).toBeGreaterThan(30);
+		await page.keyboard.press('Escape');
+	}
 });
 
 test('the head can pass the intro and crashes at the viewport wall', async ({ page }) => {
